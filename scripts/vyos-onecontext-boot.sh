@@ -94,6 +94,12 @@ main() {
         exit 0
     fi
 
+    # Source VyOS configd environment so commits route through vyos-configd (FRRender)
+    if [ -r /etc/default/vyos-configd-env ]; then
+        # shellcheck disable=SC1091
+        . /etc/default/vyos-configd-env
+    fi
+
     # Run the Python module
     log_info "Applying context from $CONTEXT_PATH"
 

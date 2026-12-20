@@ -115,7 +115,7 @@ class TestContextSpecificValidation:
     """
 
     def test_management_vrf_if_configured(self, ssh_connection: Callable[[str], str]) -> None:
-        """If management VRF is configured, verify it exists.
+        """If management VRF is configured, verify it exists and routes are installed.
 
         This test checks if VRF is present in config and validates if so.
         If no VRF, test passes (not all contexts use VRF).
@@ -128,8 +128,18 @@ class TestContextSpecificValidation:
         # If VRF is configured, verify it has proper structure
         assert "vrf" in output
 
+        vrf_static = ssh_connection(
+            "show configuration commands "
+            "| grep '^set vrf name management protocols static route ' || true"
+        )
+        if vrf_static.strip():
+            rib_output = ssh_connection("show ip route vrf management static")
+            assert "S>" in rib_output, (
+                f"VRF management static routes not installed in FRR RIB:\n{rib_output}"
+            )
+
     def test_static_routes_if_configured(self, ssh_connection: Callable[[str], str]) -> None:
-        """If static routes configured, verify they exist.
+        """If static routes configured, verify they exist in config and FRR RIB.
 
         Not all contexts have static routes, so skip if not present.
         """
@@ -142,6 +152,16 @@ class TestContextSpecificValidation:
 
         # If static routes are configured, verify structure
         assert "protocols static" in output
+
+        # Verify default-VRF static routes were actually rendered to FRR / kernel
+        default_static = ssh_connection(
+            "show configuration commands | grep '^set protocols static route ' || true"
+        )
+        if default_static.strip():
+            rib_output = ssh_connection("show ip route static")
+            assert "S>" in rib_output, (
+                f"Static routes configured but not installed in FRR RIB:\n{rib_output}"
+            )
 
 
 @pytest.mark.integration
