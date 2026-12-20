@@ -14,9 +14,41 @@ import os
 import shlex
 import subprocess
 import time
+from pathlib import Path
 from typing import Self
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_CONFIGD_ENV_PATH = "/etc/default/vyos-configd-env"
+
+
+def _apply_configd_env(env: dict[str, str], env_file: str | Path | None = None) -> None:
+    """Apply vyshim setting from /etc/default/vyos-configd-env if readable.
+
+    VyOS manages /etc/default/vyos-configd-env as a symlink that exports
+    vyshim=/usr/sbin/vyshim while vyos-configd is running and unsets it when
+    stopped. Without vyshim, FRR protocol scripts (e.g. protocols_static.py)
+    see vyos-configd running and skip FRRender(), while vyos-configd never
+    receives the commit.
+    """
+    path = Path(env_file if env_file is not None else DEFAULT_CONFIGD_ENV_PATH)
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            key, sep, value = line[len("export ") :].partition("=")
+            if sep and key.strip() == "vyshim":
+                cleaned = value.strip().strip("'\"")
+                if cleaned:
+                    env["vyshim"] = cleaned
+        elif line.startswith("unset ") and "vyshim" in line.split()[1:]:
+            env.pop("vyshim", None)
 
 
 class VyOSConfigError(Exception):
@@ -132,6 +164,7 @@ class VyOSConfigSession:
         # This is normally set by sourcing /etc/default/vyatta
         env = os.environ.copy()
         env["vyos_validators_dir"] = "/usr/libexec/vyos/validators"
+        _apply_configd_env(env)
 
         try:
             result = subprocess.run(
@@ -204,8 +237,7 @@ class VyOSConfigSession:
                 last_error = e
                 if attempt < max_retries:
                     logger.warning(
-                        "Failed to begin config session (attempt %d/%d): %s. "
-                        "Retrying in %.1fs...",
+                        "Failed to begin config session (attempt %d/%d): %s. Retrying in %.1fs...",
                         attempt,
                         max_retries,
                         e,
@@ -214,9 +246,7 @@ class VyOSConfigSession:
                     time.sleep(delay)
                     delay *= 2  # Exponential backoff
                 else:
-                    logger.error(
-                        "Failed to begin config session after %d attempts", max_retries
-                    )
+                    logger.error("Failed to begin config session after %d attempts", max_retries)
 
         # All retries exhausted
         raise VyOSConfigError(
@@ -332,8 +362,7 @@ class VyOSConfigSession:
 
         # All retries exhausted
         raise VyOSConfigError(
-            f"Failed to commit configuration after {max_retries} attempts. "
-            f"Last error: {last_error}"
+            f"Failed to commit configuration after {max_retries} attempts. Last error: {last_error}"
         ) from last_error
 
     def save(self) -> None:

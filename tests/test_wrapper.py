@@ -1,10 +1,15 @@
 """Unit tests for VyOS configuration wrapper."""
 
+from pathlib import Path
 from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
-from vyos_onecontext.wrapper import VyOSConfigError, VyOSConfigSession
+from vyos_onecontext.wrapper import (
+    VyOSConfigError,
+    VyOSConfigSession,
+    _apply_configd_env,
+)
 
 
 class TestVyOSConfigSession:
@@ -551,3 +556,46 @@ class TestVyOSConfigSessionVerifyGroup:
 
         session = VyOSConfigSession()
         assert session.verify_group() is False
+
+
+class TestApplyConfigdEnv:
+    """Tests for loading vyshim from /etc/default/vyos-configd-env."""
+
+    def test_exports_vyshim_when_set(self, tmp_path: Path) -> None:
+        env_file = tmp_path / "vyos-configd-env"
+        env_file.write_text("#\nexport vyshim=/usr/sbin/vyshim\n", encoding="utf-8")
+        env: dict[str, str] = {}
+
+        _apply_configd_env(env, env_file)
+
+        assert env["vyshim"] == "/usr/sbin/vyshim"
+
+    def test_unsets_vyshim_when_unset(self, tmp_path: Path) -> None:
+        env_file = tmp_path / "vyos-configd-env"
+        env_file.write_text("unset vyshim\n", encoding="utf-8")
+        env: dict[str, str] = {"vyshim": "/usr/sbin/vyshim"}
+
+        _apply_configd_env(env, env_file)
+
+        assert "vyshim" not in env
+
+    def test_missing_file_is_noop(self, tmp_path: Path) -> None:
+        env: dict[str, str] = {"EXISTING": "1"}
+
+        _apply_configd_env(env, tmp_path / "nonexistent")
+
+        assert env == {"EXISTING": "1"}
+
+    @patch("subprocess.run")
+    def test_run_wrapper_passes_vyshim(self, mock_run: MagicMock, tmp_path: Path) -> None:
+        env_file = tmp_path / "vyos-configd-env"
+        env_file.write_text("export vyshim=/usr/sbin/vyshim\n", encoding="utf-8")
+        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+
+        with patch("vyos_onecontext.wrapper.DEFAULT_CONFIGD_ENV_PATH", str(env_file)):
+            session = VyOSConfigSession(wrapper_path="/test/wrapper")
+            session.begin()
+
+        passed_env = mock_run.call_args.kwargs["env"]
+        assert passed_env["vyshim"] == "/usr/sbin/vyshim"
+        assert passed_env["vyos_validators_dir"] == "/usr/libexec/vyos/validators"
