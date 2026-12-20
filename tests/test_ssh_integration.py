@@ -144,7 +144,7 @@ class TestContextSpecificValidation:
         Not all contexts have static routes, so skip if not present.
         """
         output = ssh_connection(
-            "show configuration | grep 'protocols static' || echo 'No static routes'"
+            "show configuration commands | grep 'protocols static' || echo 'No static routes'"
         )
 
         if "No static routes" in output:
